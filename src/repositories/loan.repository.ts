@@ -1,15 +1,10 @@
-import { ICreateLoanDTO } from '../dtos/loan.dtos';
+import { Paginated, PaginationQuery } from '../dtos/pagination.dto';
+import { ICreateLoanDTO } from '../dtos/loan.dto';
+import { Loan, LoanStatus } from '../models/loan.model';
 
-export type LoanStatus = 'PENDIENTE_APROBACION' | 'APROBADO_Y_FIRMADO';
+export type { Loan } from '../models/loan.model';
 
-export interface Loan extends ICreateLoanDTO {
-  id: string;
-  estado: LoanStatus;
-  createdAt: string;
-  acceptedAt: string | null;
-}
-
-export interface LoanFilters {
+export interface LoanFilters extends PaginationQuery {
   roomId?: string;
   instructorId?: string;
   guardaId?: string;
@@ -17,12 +12,12 @@ export interface LoanFilters {
 
 export interface LoanRepository {
   create(input: ICreateLoanDTO): Promise<Loan>;
-  findAll(filters?: LoanFilters): Promise<Loan[]>;
+  findAll(filters?: LoanFilters): Promise<Paginated<Loan>>;
   findById(id: string): Promise<Loan | null>;
+  isActiveInstructor(id: string): Promise<boolean>;
   updateStatus(
     id: string,
     expectedStatus: LoanStatus,
     status: LoanStatus
   ): Promise<Loan | null>;
-  isActiveInstructor(id: string): Promise<boolean>;
 }

@@ -11,21 +11,22 @@ export class AuthService {
     email: string,
     password: string
   ): Promise<{ accessToken: string; expiresIn: number; user: AuthenticatedUser }> {
-    const user = await this.userRepository.findByEmail(email.trim().toLowerCase());
-    const passwordMatches =
-      user?.passwordHash !== null &&
-      user?.passwordHash !== undefined &&
-      (await bcrypt.compare(password, user.passwordHash));
+    const usuario = await this.userRepository.findByEmail(email.trim().toLowerCase());
+    const passwordCoincide =
+      usuario?.passwordHash !== null &&
+      usuario?.passwordHash !== undefined &&
+      (await bcrypt.compare(password, usuario.passwordHash));
 
-    if (!user || !user.activo || !passwordMatches) {
+    if (!usuario || !usuario.activo || !passwordCoincide) {
       throw new DomainError('UNAUTHORIZED', 'Correo o contraseña incorrectos.');
     }
 
     const authenticatedUser: AuthenticatedUser = {
-      id: user.id,
-      email: user.email,
-      rol: user.rol
+      id: usuario.id,
+      email: usuario.email,
+      rol: usuario.rol
     };
+
     return {
       accessToken: createAccessToken(authenticatedUser),
       expiresIn: TOKEN_LIFETIME_SECONDS,

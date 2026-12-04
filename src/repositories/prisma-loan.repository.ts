@@ -1,26 +1,35 @@
 import { Loan as PrismaLoan, Prisma, PrismaClient } from '@prisma/client';
-import { ICreateLoanDTO } from '../dtos/loan.dtos';
-import { DomainError } from '../errors/domain.error';
-import {
-  Loan,
-  LoanFilters,
-  LoanRepository,
-  LoanStatus
-} from './loan.repository';
+import { Paginated } from '../dtos/pagination.dto';
+import { ICreateLoanDTO } from '../dtos/loan.dto';
+import { Loan, LoanStatus } from '../models/loan.model';
+import { traducirErrorPrisma } from '../errors/prisma-error.mapper';
+import { LIMITE_POR_DEFECTO } from '../middlewares/validation';
+import { LoanFilters, LoanRepository } from './loan.repository';
 
-const toLoanStatus = (value: string): LoanStatus => {
-  if (value === 'PENDIENTE_APROBACION' || value === 'APROBADO_Y_FIRMADO') {
-    return value;
+const aEstado = (valor: string): LoanStatus => {
+  if (valor === 'PENDIENTE_APROBACION' || valor === 'APROBADO_Y_FIRMADO') {
+    return valor;
   }
-  throw new Error(`Estado de préstamo no reconocido en la base de datos: ${value}`);
+  throw new Error(`Estado de préstamo no reconocido en la base de datos: ${valor}`);
 };
+
+const aDominio = (prestamo: PrismaLoan): Loan => ({
+  id: prestamo.id.toString(),
+  roomId: prestamo.roomId,
+  instructorId: prestamo.instructorId,
+  guardaId: prestamo.guardaId,
+  numeroPc: prestamo.numeroPc,
+  estado: aEstado(prestamo.estado),
+  createdAt: prestamo.createdAt.toISOString(),
+  acceptedAt: prestamo.acceptedAt?.toISOString() ?? null
+});
 
 export class PrismaLoanRepository implements LoanRepository {
   constructor(private readonly database: PrismaClient) {}
 
   public async create(input: ICreateLoanDTO): Promise<Loan> {
     try {
-      const loan = await this.database.loan.create({
+      const prestamo = await this.database.loan.create({
         data: {
           roomId: input.roomId,
           instructorId: input.instructorId,
@@ -28,69 +37,41 @@ export class PrismaLoanRepository implements LoanRepository {
           numeroPc: input.numeroPc
         }
       });
-      return this.toDomain(loan);
+      return aDominio(prestamo);
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2003'
-      ) {
-        throw new DomainError(
-          'VALIDATION_ERROR',
-          'La sala, el instructor o el guarda indicados no existen.'
-        );
-      }
-      if (
-        (error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2004') ||
-        (error instanceof Prisma.PrismaClientUnknownRequestError &&
-          error.message.includes('23514'))
-      ) {
-        throw new DomainError(
-          'VALIDATION_ERROR',
-          'Los datos del préstamo incumplen una restricción de la base de datos.'
-        );
-      }
-      throw error;
+      throw traducirErrorPrisma(error, {
+        P2003: 'La sala, el instructor o el guarda indicados no existen.',
+        P2004: 'El número de computadores debe ser mayor que cero.'
+      });
     }
   }
 
-  public async findAll(filters: LoanFilters = {}): Promise<Loan[]> {
-    const loans = await this.database.loan.findMany({
-      where: {
-        ...(filters.roomId ? { roomId: filters.roomId } : {}),
-        ...(filters.instructorId ? { instructorId: filters.instructorId } : {}),
-        ...(filters.guardaId ? { guardaId: filters.guardaId } : {})
-      },
-      orderBy: { createdAt: 'desc' }
-    });
-    return loans.map((loan) => this.toDomain(loan));
+  public async findAll(filters: LoanFilters = {}): Promise<Paginated<Loan>> {
+    const where: Prisma.LoanWhereInput = {
+      ...(filters.roomId ? { roomId: filters.roomId } : {}),
+      ...(filters.instructorId ? { instructorId: filters.instructorId } : {}),
+      ...(filters.guardaId ? { guardaId: filters.guardaId } : {})
+    };
+
+    const limite = filters.limit ?? (filters.page ? LIMITE_POR_DEFECTO : undefined);
+    const [filas, total] = await Promise.all([
+      this.database.loan.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: filters.page ? (filters.page - 1) * (limite ?? LIMITE_POR_DEFECTO) : undefined,
+        take: limite
+      }),
+      this.database.loan.count({ where })
+    ]);
+
+    return { items: filas.map(aDominio), total };
   }
 
   public async findById(id: string): Promise<Loan | null> {
-    const loan = await this.database.loan.findUnique({
+    const prestamo = await this.database.loan.findUnique({
       where: { id: BigInt(id) }
     });
-    return loan ? this.toDomain(loan) : null;
-  }
-
-  public async updateStatus(
-    id: string,
-    expectedStatus: LoanStatus,
-    status: LoanStatus
-  ): Promise<Loan | null> {
-    const result = await this.database.loan.updateMany({
-      where: {
-        id: BigInt(id),
-        estado: expectedStatus
-      },
-      data: {
-        estado: status,
-        acceptedAt:
-          status === 'APROBADO_Y_FIRMADO' ? new Date() : null
-      }
-    });
-
-    return result.count === 0 ? null : this.findById(id);
+    return prestamo ? aDominio(prestamo) : null;
   }
 
   public async isActiveInstructor(id: string): Promise<boolean> {
@@ -101,16 +82,19 @@ export class PrismaLoanRepository implements LoanRepository {
     return instructor !== null;
   }
 
-  private toDomain(loan: PrismaLoan): Loan {
-    return {
-      id: loan.id.toString(),
-      roomId: loan.roomId,
-      instructorId: loan.instructorId,
-      guardaId: loan.guardaId,
-      numeroPc: loan.numeroPc,
-      estado: toLoanStatus(loan.estado),
-      createdAt: loan.createdAt.toISOString(),
-      acceptedAt: loan.acceptedAt?.toISOString() ?? null
-    };
+  public async updateStatus(
+    id: string,
+    expectedStatus: LoanStatus,
+    status: LoanStatus
+  ): Promise<Loan | null> {
+    const resultado = await this.database.loan.updateMany({
+      where: { id: BigInt(id), estado: expectedStatus },
+      data: {
+        estado: status,
+        acceptedAt: status === 'APROBADO_Y_FIRMADO' ? new Date() : null
+      }
+    });
+
+    return resultado.count === 0 ? null : this.findById(id);
   }
 }

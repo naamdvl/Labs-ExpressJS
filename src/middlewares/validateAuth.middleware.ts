@@ -1,8 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
+import { LoginDTO } from '../dtos/auth.dto';
 
-const isLoginPayload = (
-  value: unknown
-): value is { email: string; password: string } => {
+const isLoginPayload = (value: unknown): value is LoginDTO => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }

@@ -1,12 +1,12 @@
-import { Request, Response, NextFunction } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { DomainError } from '../errors/domain.error';
 
 const domainErrorStatus: Record<DomainError['code'], number> = {
   VALIDATION_ERROR: 400,
-  NOT_FOUND: 404,
-  CONFLICT: 409,
   UNAUTHORIZED: 401,
-  FORBIDDEN: 403
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409
 };
 
 export const globalErrorHandler = (
@@ -37,6 +37,7 @@ export const globalErrorHandler = (
   ) {
     res.status(400).json({
       success: false,
+      code: 'VALIDATION_ERROR',
       error: 'El cuerpo JSON está malformado.'
     });
     return;
